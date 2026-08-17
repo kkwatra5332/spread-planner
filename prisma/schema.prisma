@@ -1,0 +1,166 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// One row per party. Host and guest reach it through separate tokens —
+// there are no user accounts in the MVP.
+model Event {
+  id              String   @id @default(cuid())
+  title           String
+  description     String?
+  location        String?
+  hostToken        String   @unique @default(cuid())
+  guestToken       String   @unique @default(cuid())
+  status           String   @default("polling") // polling | finalized | completed
+  finalizedDateId  String?
+  finalizedThemeId String?
+  dressCode        String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  dateOptions  DateOption[]
+  guests       Guest[]
+  foodItems    FoodItem[]
+  themeOptions ThemeOption[]
+  games        Game[]
+  expenses     Expense[]
+}
+
+// Candidate dates the host proposes for the poll.
+model DateOption {
+  id        String     @id @default(cuid())
+  eventId   String
+  event     Event      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  date      String // ISO date, e.g. 2026-09-05
+  time      String? // e.g. "18:00"
+  createdAt DateTime   @default(now())
+  votes     DateVote[]
+}
+
+// One row per guest, per date option they've responded to.
+model DateVote {
+  id           String     @id @default(cuid())
+  dateOptionId String
+  dateOption   DateOption @relation(fields: [dateOptionId], references: [id], onDelete: Cascade)
+  guestId      String // client-generated id identifying this guest
+  guestName    String
+  availability String // yes | no | maybe
+  votedAt      DateTime   @default(now())
+
+  @@unique([dateOptionId, guestId])
+}
+
+// The invite list and RSVP status. Exists the moment a guest opens the
+// invite link, before they've made any account.
+model Guest {
+  id                  String   @id @default(cuid())
+  eventId             String
+  event               Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  guestId             String // client-generated id, stable across visits
+  name                String
+  rsvpStatus          String   @default("invited") // invited | going | maybe | declined
+  headcount           Int      @default(1)
+  dietaryRestrictions String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([eventId, guestId])
+}
+
+// The potluck board — one row per dish, claimed or not.
+model FoodItem {
+  id               String   @id @default(cuid())
+  eventId          String
+  event            Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  category         String // appetizer | main | side | dessert | drink | other
+  name             String
+  quantityNote     String?
+  dietaryTags      String? // comma-separated, e.g. "vegan,gluten-free"
+  claimedByGuestId String?
+  claimedByName    String?
+  status           String   @default("unclaimed") // unclaimed | claimed
+  createdAt        DateTime @default(now())
+}
+
+// Proposed themes, host- or guest-suggested. Guests can back more than one.
+model ThemeOption {
+  id                 String      @id @default(cuid())
+  eventId            String
+  event              Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name               String
+  description        String?
+  suggestedByGuestId String
+  suggestedByName    String
+  createdAt          DateTime    @default(now())
+  votes              ThemeVote[]
+}
+
+// One row per guest, per theme they've backed.
+model ThemeVote {
+  id            String      @id @default(cuid())
+  themeOptionId String
+  themeOption   ThemeOption @relation(fields: [themeOptionId], references: [id], onDelete: Cascade)
+  guestId       String
+  createdAt     DateTime    @default(now())
+
+  @@unique([themeOptionId, guestId])
+}
+
+// Suggested activities and the finalized lineup.
+model Game {
+  id                 String     @id @default(cuid())
+  eventId            String
+  event              Event      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name               String
+  description        String?
+  suggestedByGuestId String
+  suggestedByName    String
+  scheduledTime      String? // e.g. "19:30"
+  status             String     @default("suggested") // suggested | scheduled
+  createdAt          DateTime   @default(now())
+  votes              GameVote[]
+}
+
+// Upvotes that decide which suggestions make the lineup.
+model GameVote {
+  id        String   @id @default(cuid())
+  gameId    String
+  game      Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  guestId   String
+  createdAt DateTime @default(now())
+
+  @@unique([gameId, guestId])
+}
+
+// A shared cost someone paid for, before it's split.
+model Expense {
+  id            String         @id @default(cuid())
+  eventId       String
+  event         Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  paidByGuestId String
+  paidByName    String
+  description   String
+  amountCents   Int
+  category      String?
+  createdAt     DateTime       @default(now())
+  splits        ExpenseSplit[]
+}
+
+// Each guest's share of one expense, and whether it's settled.
+model ExpenseSplit {
+  id              String    @id @default(cuid())
+  expenseId       String
+  expense         Expense   @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  guestId         String
+  guestName       String
+  amountOwedCents Int
+  isSettled       Boolean   @default(false)
+  settledAt       DateTime?
+
+  @@unique([expenseId, guestId])
+}
